@@ -418,6 +418,27 @@ thresholds, source list, and source-health diagnostics as attributes.
 
 **State**: the maximum delta across all rooms.
 
+#### Leading source temperature and target — `sensor.climatesync_3_leading_source_temperature`, `sensor.climatesync_4_leading_source_target`
+
+The real `current_temperature` and `temperature` of the room that drives the setpoint. Use them to hand a controller the actual temperature pair of the room with the highest heating need, for example when the destination is a device that reads a room temperature from Home Assistant instead of measuring one.
+
+The leading source is:
+
+- the selected source (the one behind `selected_delta`), if it is a climate entity with both temperatures;
+- otherwise, while no source has demand, the usable climate source with the highest raw delta (the room closest to needing heat). Ties keep the configured order. Sources that are `off`, unavailable or incomplete are ignored.
+
+Both sensors are `unavailable` when no climate source has usable temperatures, and when the selected source is a numerical delta sensor (it has no room temperatures).
+
+| Attribute | Description |
+|---|---|
+| `source_entity_id` | Climate entity the value comes from |
+| `delta` | That source's effective delta |
+| `demand_active` | Whether heating demand is currently active |
+
+**State**: the leading source's current temperature, respectively its target, in °C.
+
+ClimateSync does not write these values anywhere. A climate entity's `current_temperature` cannot be set by a service call, so point a template, MQTT publish or similar at these sensors.
+
 #### Per-room delta sensors — `sensor.climatesync_delta_<slug>`
 
 One sensor per configured source, climate or numerical delta sensor.
