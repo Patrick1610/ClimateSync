@@ -165,6 +165,42 @@ def _next_demand_state(
     return delta + _DEMAND_EPSILON >= activation_threshold
 
 
+def select_leading_source(
+    selected_source: str | None,
+    room_deltas: dict[str, dict[str, Any]],
+) -> str | None:
+    """Return the climate source whose temperatures describe the heating need.
+
+    While a source drives the setpoint (``selected_source``), that source is
+    the leading one, provided it is a climate entity with both temperatures.
+    A numeric delta sensor has no room temperatures, so nothing is reported.
+
+    Without a selected source (no demand) the climate source with the highest
+    raw delta is returned, i.e. the room closest to needing heat. Ties keep the
+    configured order. Sources that are off, unavailable or incomplete are
+    ignored. ``None`` means no source has usable temperatures.
+    """
+    if selected_source is not None:
+        row = room_deltas.get(selected_source)
+        if row is None or row["current"] is None or row["target"] is None:
+            return None
+        return selected_source
+
+    best: str | None = None
+    best_raw_delta = 0.0
+    for entity_id, row in room_deltas.items():
+        if (
+            row["source_status"] != "active"
+            or row["current"] is None
+            or row["target"] is None
+        ):
+            continue
+        if best is None or row["raw_delta"] > best_raw_delta:
+            best = entity_id
+            best_raw_delta = row["raw_delta"]
+    return best
+
+
 class ClimateSyncCoordinator:
     """Drives delta-based thermostat synchronisation."""
 
@@ -198,6 +234,10 @@ class ClimateSyncCoordinator:
         self.secondary_delta_max = 0.0
         self.selected_delta = 0.0
         self.selected_source: str | None = None
+        # Climate source whose own temperatures describe the heating need
+        self.leading_source: str | None = None
+        self.leading_source_current: float | None = None
+        self.leading_source_target: float | None = None
 
         # Per-room deltas  {entity_id: {"delta": float, "current": float|None, "target": float|None}}
         self.room_deltas: dict[str, dict[str, Any]] = {}
@@ -657,6 +697,18 @@ class ClimateSyncCoordinator:
         else:
             self.selected_delta = self.primary_delta_max
             self.selected_source = self.primary_leading_room
+
+        # Expose the real temperatures of the leading climate source.
+        self.leading_source = select_leading_source(
+            self.selected_source, self.room_deltas
+        )
+        if self.leading_source is None:
+            self.leading_source_current = None
+            self.leading_source_target = None
+        else:
+            leading_row = self.room_deltas[self.leading_source]
+            self.leading_source_current = leading_row["current"]
+            self.leading_source_target = leading_row["target"]
 
         # Apply demand hysteresis before setpoint calculation. A small positive
         # source delta is often measurement or rounding noise and must not turn
