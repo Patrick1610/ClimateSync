@@ -119,6 +119,8 @@ from custom_components.climatesync.coordinator import (  # noqa: E402
 from custom_components.climatesync.sensor import (  # noqa: E402
     DestinationCurrentTargetSensor,
     DestinationSetpointSensor,
+    LeadingSourceTargetSensor,
+    LeadingSourceTemperatureSensor,
     MaxDeltaSensor,
     RoomDeltaSensor,
     StatusSensor,
@@ -495,3 +497,94 @@ class TestDestinationCurrentTargetSensor:
         attrs = sensor.extra_state_attributes
         assert attrs["destination_entity_id"] == "climate.emma"
         assert attrs["destination_current_temperature"] == 19.5
+
+
+# ---------------------------------------------------------------------------
+# Tests: Leading source sensors
+# ---------------------------------------------------------------------------
+
+
+def _coordinator_with_leading_source(
+    *,
+    source: str | None = "climate.room1",
+    current: float | None = 15.3,
+    target: float | None = 19.0,
+    delta: float = 3.7,
+) -> ClimateSyncCoordinator:
+    coord, _ = _build_coordinator()
+    coord.leading_source = source
+    coord.leading_source_current = current
+    coord.leading_source_target = target
+    coord.demand_active = True
+    if source is not None:
+        coord.room_deltas = {source: {"delta": delta}}
+    return coord
+
+
+class TestLeadingSourceSensors:
+    """The real temperatures of the room that drives the setpoint."""
+
+    def test_names_ids_and_units(self):
+        coord = _coordinator_with_leading_source()
+        temperature = LeadingSourceTemperatureSensor(
+            coord, coord.entry, _make_device_info()
+        )
+        target = LeadingSourceTargetSensor(coord, coord.entry, _make_device_info())
+        assert temperature._attr_name == "3. Leading Source Temperature"
+        assert target._attr_name == "4. Leading Source Target"
+        assert temperature._attr_unique_id == "test_entry_123_leading_source_temperature"
+        assert target._attr_unique_id == "test_entry_123_leading_source_target"
+        assert temperature._attr_native_unit_of_measurement is not None
+        assert target._attr_native_unit_of_measurement is not None
+
+    def test_not_diagnostic(self):
+        coord = _coordinator_with_leading_source()
+        for cls in (LeadingSourceTemperatureSensor, LeadingSourceTargetSensor):
+            sensor = cls(coord, coord.entry, _make_device_info())
+            assert sensor._attr_entity_category is None
+
+    def test_values_and_rounding(self):
+        coord = _coordinator_with_leading_source(current=15.349, target=19.0)
+        temperature = LeadingSourceTemperatureSensor(
+            coord, coord.entry, _make_device_info()
+        )
+        target = LeadingSourceTargetSensor(coord, coord.entry, _make_device_info())
+        assert temperature.native_value == 15.35
+        assert target.native_value == 19.0
+        assert temperature.available is True
+        assert target.available is True
+
+    def test_unavailable_without_leading_source(self):
+        coord = _coordinator_with_leading_source(
+            source=None, current=None, target=None
+        )
+        for cls in (LeadingSourceTemperatureSensor, LeadingSourceTargetSensor):
+            sensor = cls(coord, coord.entry, _make_device_info())
+            assert sensor.native_value is None
+            assert sensor.available is False
+            attrs = sensor.extra_state_attributes
+            assert attrs["source_entity_id"] is None
+            assert attrs["delta"] is None
+
+    def test_attributes_name_the_source(self):
+        coord = _coordinator_with_leading_source(source="climate.room2", delta=3.704)
+        sensor = LeadingSourceTemperatureSensor(
+            coord, coord.entry, _make_device_info()
+        )
+        assert sensor.extra_state_attributes == {
+            "source_entity_id": "climate.room2",
+            "delta": 3.7,
+            "demand_active": True,
+        }
+
+    def test_sort_after_delta_max_and_before_room_deltas(self):
+        coord = _coordinator_with_leading_source()
+        di = _make_device_info()
+        names = [
+            DestinationSetpointSensor(coord, coord.entry, di)._attr_name,
+            MaxDeltaSensor(coord, coord.entry, di)._attr_name,
+            LeadingSourceTemperatureSensor(coord, coord.entry, di)._attr_name,
+            LeadingSourceTargetSensor(coord, coord.entry, di)._attr_name,
+            RoomDeltaSensor(coord, coord.entry, "climate.room1", di)._attr_name,
+        ]
+        assert names == sorted(names)
