@@ -161,7 +161,8 @@
     "idle_mode": {
       "options": {
         "target": "Setback target — vast rustdoel",
-        "delta": "Setback delta — relatieve rustverlaging"
+        "delta": "Setback delta — relatieve rustverlaging",
+        "leading": "Leidende bron — volg het doel van de leidende kamer"
       }
     }
   }

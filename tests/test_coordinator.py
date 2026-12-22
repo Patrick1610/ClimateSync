@@ -82,6 +82,7 @@ from custom_components.climatesync.coordinator import (  # noqa: E402
     _apply_rounding,
     _safe_float,
     round_setpoint,
+    select_leading_source,
 )
 
 # ---------------------------------------------------------------------------
@@ -2129,3 +2130,187 @@ async def test_secondary_climate_exact_threshold_survives_float_subtraction():
     await coord._async_evaluate()
     assert coord.selected_source == "climate.secondary"
     assert coord.computed_setpoint == 20.7
+
+
+# ---------------------------------------------------------------------------
+# Leading source temperatures
+# ---------------------------------------------------------------------------
+
+
+def _row(
+    current: float | None,
+    target: float | None,
+    *,
+    status: str = "active",
+) -> dict:
+    raw = 0.0 if current is None or target is None else target - current
+    return {
+        "delta": max(raw, 0.0),
+        "current": current,
+        "target": target,
+        "raw_delta": raw,
+        "source_status": status,
+    }
+
+
+class TestSelectLeadingSource:
+    """Pure selection logic."""
+
+    def test_selected_source_wins(self):
+        rows = {"a": _row(19.0, 20.0), "b": _row(15.0, 19.0)}
+        assert select_leading_source("a", rows) == "a"
+
+    def test_selected_delta_sensor_has_no_temperatures(self):
+        rows = {"a": _row(19.0, 20.0), "sensor.delta": _row(None, None)}
+        assert select_leading_source("sensor.delta", rows) is None
+
+    def test_selected_source_missing_from_rows(self):
+        assert select_leading_source("gone", {"a": _row(19.0, 20.0)}) is None
+
+    def test_without_selection_highest_raw_delta_wins(self):
+        rows = {"a": _row(22.0, 20.0), "b": _row(20.2, 20.0), "c": _row(25.0, 20.0)}
+        assert select_leading_source(None, rows) == "b"
+
+    def test_without_selection_ties_keep_configured_order(self):
+        rows = {"a": _row(20.0, 20.0), "b": _row(21.0, 21.0)}
+        assert select_leading_source(None, rows) == "a"
+
+    @pytest.mark.parametrize("status", ["inactive_off", "unavailable", "invalid_delta"])
+    def test_without_selection_ignores_unusable_rows(self, status):
+        rows = {
+            "bad": _row(20.0, 30.0, status=status),
+            "ok": _row(25.0, 20.0),
+        }
+        assert select_leading_source(None, rows) == "ok"
+
+    def test_without_selection_and_no_usable_rows(self):
+        rows = {"bad": _row(None, None, status="unavailable")}
+        assert select_leading_source(None, rows) is None
+        assert select_leading_source(None, {}) is None
+
+
+@pytest.mark.asyncio
+async def test_leading_source_reports_real_temperatures_of_neediest_room():
+    coord, hass = _build_coordinator(
+        source_entities=["climate.room1", "climate.room2", "climate.room3"]
+    )
+    _configure_states(
+        hass,
+        {
+            "climate.room1": _make_state(19.0, 20.0),
+            "climate.room2": _make_state(15.3, 19.0),
+            "climate.room3": _make_state(21.0, 21.0),
+            "climate.dest": _make_state(20.0, 5.0),
+        },
+    )
+    await coord._async_evaluate()
+    assert coord.selected_source == "climate.room2"
+    assert coord.leading_source == "climate.room2"
+    assert coord.leading_source_current == 15.3
+    assert coord.leading_source_target == 19.0
+    # Destination temperature plus the delta equals the leading room's target
+    # when the destination mirrors the leading room's temperature.
+    assert 15.3 + coord.selected_delta == pytest.approx(coord.leading_source_target)
+
+
+@pytest.mark.asyncio
+async def test_leading_source_without_demand_is_room_closest_to_needing_heat():
+    coord, hass = _build_coordinator(
+        source_entities=["climate.room1", "climate.room2"]
+    )
+    _configure_states(
+        hass,
+        {
+            "climate.room1": _make_state(22.0, 20.0),
+            "climate.room2": _make_state(20.2, 20.0),
+            "climate.dest": _make_state(20.0, 5.0),
+        },
+    )
+    await coord._async_evaluate()
+    assert coord.demand_active is False
+    assert coord.selected_source is None
+    assert coord.leading_source == "climate.room2"
+    assert coord.leading_source_current == 20.2
+    assert coord.leading_source_target == 20.0
+
+
+@pytest.mark.asyncio
+async def test_leading_source_below_activation_threshold_still_reports_room():
+    coord, hass = _build_coordinator()
+    _configure_states(
+        hass,
+        {
+            "climate.room1": _make_state(19.8, 20.0),
+            "climate.dest": _make_state(20.0, 5.0),
+        },
+    )
+    await coord._async_evaluate()
+    assert coord.demand_active is False
+    assert coord.leading_source == "climate.room1"
+    assert coord.leading_source_current == 19.8
+    assert coord.leading_source_target == 20.0
+
+
+@pytest.mark.asyncio
+async def test_leading_source_skips_off_unavailable_and_incomplete_rooms():
+    coord, hass = _build_coordinator(
+        source_entities=[
+            "climate.off",
+            "climate.gone",
+            "climate.incomplete",
+            "climate.ok",
+        ]
+    )
+    _configure_states(
+        hass,
+        {
+            "climate.off": _make_state(10.0, 30.0, state="off"),
+            "climate.incomplete": _make_state(None, 25.0),
+            "climate.ok": _make_state(21.0, 20.0),
+            "climate.dest": _make_state(20.0, 5.0),
+        },
+    )
+    await coord._async_evaluate()
+    assert coord.leading_source == "climate.ok"
+    assert coord.leading_source_current == 21.0
+
+
+@pytest.mark.asyncio
+async def test_leading_source_is_none_when_delta_sensor_drives_setpoint():
+    coord, hass = _build_coordinator(delta_source_entities=["sensor.pi_delta"])
+    _configure_states(
+        hass,
+        {
+            "climate.room1": _make_state(19.9, 20.0),
+            "sensor.pi_delta": _delta_state("0.8"),
+            "climate.dest": _make_state(20.0, 5.0),
+        },
+    )
+    await coord._async_evaluate()
+    assert coord.selected_source == "sensor.pi_delta"
+    assert coord.leading_source is None
+    assert coord.leading_source_current is None
+    assert coord.leading_source_target is None
+
+
+@pytest.mark.asyncio
+async def test_leading_source_is_none_without_usable_sources():
+    coord, hass = _build_coordinator()
+    _configure_states(hass, {"climate.dest": _make_state(20.0, 5.0)})
+    await coord._async_evaluate()
+    assert coord.leading_source is None
+    assert coord.leading_source_current is None
+    assert coord.leading_source_target is None
+
+
+@pytest.mark.asyncio
+async def test_leading_source_recovers_after_source_returns():
+    coord, hass = _build_coordinator()
+    states = {"climate.dest": _make_state(20.0, 5.0)}
+    _configure_states(hass, states)
+    await coord._async_evaluate()
+    assert coord.leading_source is None
+    states["climate.room1"] = _make_state(15.0, 19.0)
+    await coord._async_evaluate()
+    assert coord.leading_source == "climate.room1"
+    assert (coord.leading_source_current, coord.leading_source_target) == (15.0, 19.0)

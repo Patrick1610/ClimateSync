@@ -199,7 +199,7 @@ so the upgrade does not silently narrow their demand scope.
 |---|---|---|
 | Destination climate entity | — | The thermostat that ClimateSync will control. |
 | Destination target | Target temperature | Select ordinary `temperature` or lower target `target_temp_low` for a heating range climate. |
-| Setback mode | Setback target | Fixed idle target, or current destination temperature minus a non-negative setback. |
+| Setback mode | Setback target | Fixed idle target, current destination temperature minus a non-negative setback, or the leading source's target. |
 | Maximum setpoint | 35.0 °C | Hard ceiling for the destination setpoint. |
 | Rounding mode | 1 decimal | Step size used for the computed setpoint. |
 | Rounding direction | nearest | Whether the computed setpoint is rounded down, normally, or up within the selected rounding mode. |
@@ -211,6 +211,11 @@ by the selected destination's minimum/maximum and configured ceiling).
 In **Setback delta** mode, enter the reduction (minimum 0 °C, default 0).
 Both use a 0.5 °C input step. At a measured 20.7 °C, setback 10 requests
 10.7 °C and setback 0 requests 20.7 °C, before rounding and device limits.
+In **Leading source target** mode there is no value to enter: while demand
+is inactive, the destination target is `sensor.climatesync_4_leading_source_target`
+(the target of the room closest to needing heat). If no climate source has
+usable temperatures, ClimateSync requests the device minimum. Heating
+behaviour is unchanged.
 A zero delta does not guarantee zero device heat demand. If the relative mode
 has no valid current reading, ClimateSync requests the device minimum; if even
 that is unavailable it reports destination unavailable without sending an invalid target.
@@ -289,7 +294,9 @@ Apply the same activation/deactivation hysteresis independently to
 primary_delta_max to calculate primary_demand_active
 
 If demand is inactive:
-    setpoint_raw = idle_value if idle_mode == target else destination_current_temperature - idle_value
+    setpoint_raw = idle_value if idle_mode == target
+                   else destination_current_temperature - idle_value if idle_mode == delta
+                   else leading_source_target
 Else:
     setpoint_raw = destination_current_temperature + selected_delta
     # The destination target is set to its own current temperature
@@ -417,6 +424,27 @@ thresholds, source list, and source-health diagnostics as attributes.
 | `inactive_source_entities` | `off` sources with a valid measurement and zero demand |
 
 **State**: the maximum delta across all rooms.
+
+#### Leading source temperature and target — `sensor.climatesync_3_leading_source_temperature`, `sensor.climatesync_4_leading_source_target`
+
+The real `current_temperature` and `temperature` of the room that drives the setpoint. Use them to hand a controller the actual temperature pair of the room with the highest heating need, for example when the destination is a device that reads a room temperature from Home Assistant instead of measuring one.
+
+The leading source is:
+
+- the selected source (the one behind `selected_delta`), if it is a climate entity with both temperatures;
+- otherwise, while no source has demand, the usable climate source with the highest raw delta (the room closest to needing heat). Ties keep the configured order. Sources that are `off`, unavailable or incomplete are ignored.
+
+Both sensors are `unavailable` when no climate source has usable temperatures, and when the selected source is a numerical delta sensor (it has no room temperatures).
+
+| Attribute | Description |
+|---|---|
+| `source_entity_id` | Climate entity the value comes from |
+| `delta` | That source's effective delta |
+| `demand_active` | Whether heating demand is currently active |
+
+**State**: the leading source's current temperature, respectively its target, in °C.
+
+ClimateSync does not write these values anywhere. A climate entity's `current_temperature` cannot be set by a service call, so point a template, MQTT publish or similar at these sensors.
 
 #### Per-room delta sensors — `sensor.climatesync_delta_<slug>`
 

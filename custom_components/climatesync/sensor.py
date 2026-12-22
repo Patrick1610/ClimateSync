@@ -60,6 +60,10 @@ async def async_setup_entry(
     # Max delta sensor (sorted second via "2." prefix)
     entities.append(MaxDeltaSensor(coordinator, entry, device_info))
 
+    # Real temperatures of the room that drives the setpoint
+    entities.append(LeadingSourceTemperatureSensor(coordinator, entry, device_info))
+    entities.append(LeadingSourceTargetSensor(coordinator, entry, device_info))
+
     # Per-room delta sensors
     for source in coordinator.source_entities:
         entities.append(RoomDeltaSensor(coordinator, entry, source, device_info))
@@ -201,6 +205,82 @@ class MaxDeltaSensor(_ClimateSyncBaseSensor):
                 self._coordinator.inactive_source_entities
             ),
         }
+
+
+class _LeadingSourceSensor(_ClimateSyncBaseSensor):
+    """Base for sensors reporting a temperature of the leading climate source."""
+
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _value_attribute: str = ""
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the temperature of the leading source, rounded to 2 decimals."""
+        value = getattr(self._coordinator, self._value_attribute)
+        if value is None:
+            return None
+        return round(value, 2)
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while no climate source has usable temperatures."""
+        return self._coordinator.leading_source is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the source this value comes from."""
+        source = self._coordinator.leading_source
+        row = self._coordinator.room_deltas.get(source, {}) if source else {}
+        delta = row.get("delta")
+        return {
+            "source_entity_id": source,
+            "delta": round(delta, 2) if delta is not None else None,
+            "demand_active": self._coordinator.demand_active,
+        }
+
+
+class LeadingSourceTemperatureSensor(_LeadingSourceSensor):
+    """Current temperature of the leading climate source.
+
+    The leading source is the room that drives the setpoint. Without demand it
+    is the room closest to needing heat. Together with the leading source
+    target, this is the real temperature pair of the room with the highest
+    heating need.
+    """
+
+    _attr_name = "3. Leading Source Temperature"
+    _value_attribute = "leading_source_current"
+
+    def __init__(
+        self,
+        coordinator: ClimateSyncCoordinator,
+        entry: ConfigEntry,
+        device_info: DeviceInfo,
+    ) -> None:
+        """Initialise leading source temperature sensor."""
+        super().__init__(coordinator, entry, device_info)
+        self._attr_unique_id = _entry_unique_id(
+            entry.entry_id, "leading_source_temperature"
+        )
+
+
+class LeadingSourceTargetSensor(_LeadingSourceSensor):
+    """Target temperature of the leading climate source."""
+
+    _attr_name = "4. Leading Source Target"
+    _value_attribute = "leading_source_target"
+
+    def __init__(
+        self,
+        coordinator: ClimateSyncCoordinator,
+        entry: ConfigEntry,
+        device_info: DeviceInfo,
+    ) -> None:
+        """Initialise leading source target sensor."""
+        super().__init__(coordinator, entry, device_info)
+        self._attr_unique_id = _entry_unique_id(entry.entry_id, "leading_source_target")
 
 
 class DestinationSetpointSensor(_ClimateSyncBaseSensor):
