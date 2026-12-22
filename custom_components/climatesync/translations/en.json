@@ -161,7 +161,8 @@
     "idle_mode": {
       "options": {
         "target": "Setback target — fixed idle target",
-        "delta": "Setback delta — relative idle setback"
+        "delta": "Setback delta — relative idle setback",
+        "leading": "Leading source target — follow the leading room's target"
       }
     }
   }

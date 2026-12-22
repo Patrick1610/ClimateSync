@@ -48,6 +48,7 @@ from .const import (
     DESTINATION_TARGET_LOW,
     DESTINATION_TARGETS,
     IDLE_MODE_DELTA,
+    IDLE_MODE_LEADING,
     IDLE_MODE_TARGET,
     ROUNDING_DIRECTION_CEILING,
     ROUNDING_DIRECTION_FLOOR,
@@ -735,12 +736,16 @@ class ClimateSyncCoordinator:
         self.idle_fallback_active = (
             self._idle_mode == IDLE_MODE_DELTA
             and self.destination_current_temperature is None
+        ) or (
+            self._idle_mode == IDLE_MODE_LEADING
+            and self.leading_source_target is None
         )
         self.idle_setpoint = idle_target(
             self._idle_mode,
             self._idle_temperature,
             self.destination_current_temperature,
             minimum,
+            self.leading_source_target,
         )
         if not self.demand_active or self.destination_current_temperature is None:
             setpoint_raw = self.idle_setpoint

@@ -199,7 +199,7 @@ so the upgrade does not silently narrow their demand scope.
 |---|---|---|
 | Destination climate entity | — | The thermostat that ClimateSync will control. |
 | Destination target | Target temperature | Select ordinary `temperature` or lower target `target_temp_low` for a heating range climate. |
-| Setback mode | Setback target | Fixed idle target, or current destination temperature minus a non-negative setback. |
+| Setback mode | Setback target | Fixed idle target, current destination temperature minus a non-negative setback, or the leading source's target. |
 | Maximum setpoint | 35.0 °C | Hard ceiling for the destination setpoint. |
 | Rounding mode | 1 decimal | Step size used for the computed setpoint. |
 | Rounding direction | nearest | Whether the computed setpoint is rounded down, normally, or up within the selected rounding mode. |
@@ -211,6 +211,11 @@ by the selected destination's minimum/maximum and configured ceiling).
 In **Setback delta** mode, enter the reduction (minimum 0 °C, default 0).
 Both use a 0.5 °C input step. At a measured 20.7 °C, setback 10 requests
 10.7 °C and setback 0 requests 20.7 °C, before rounding and device limits.
+In **Leading source target** mode there is no value to enter: while demand
+is inactive, the destination target is `sensor.climatesync_4_leading_source_target`
+(the target of the room closest to needing heat). If no climate source has
+usable temperatures, ClimateSync requests the device minimum. Heating
+behaviour is unchanged.
 A zero delta does not guarantee zero device heat demand. If the relative mode
 has no valid current reading, ClimateSync requests the device minimum; if even
 that is unavailable it reports destination unavailable without sending an invalid target.
@@ -289,7 +294,9 @@ Apply the same activation/deactivation hysteresis independently to
 primary_delta_max to calculate primary_demand_active
 
 If demand is inactive:
-    setpoint_raw = idle_value if idle_mode == target else destination_current_temperature - idle_value
+    setpoint_raw = idle_value if idle_mode == target
+                   else destination_current_temperature - idle_value if idle_mode == delta
+                   else leading_source_target
 Else:
     setpoint_raw = destination_current_temperature + selected_delta
     # The destination target is set to its own current temperature
