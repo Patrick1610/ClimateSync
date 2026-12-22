@@ -46,6 +46,7 @@ from .const import (
     DESTINATION_TARGETS,
     DOMAIN,
     IDLE_MODE_DELTA,
+    IDLE_MODE_LEADING,
     IDLE_MODE_TARGET,
     IDLE_MODES,
     ROUNDING_DIRECTIONS,
@@ -351,6 +352,13 @@ class _SetbackFlow:
 
     async def _async_step_setback(self, user_input=None):
         mode = self._destination_settings[CONF_IDLE_MODE]
+        if mode == IDLE_MODE_LEADING:
+            # The idle target follows the leading source; there is no value to enter.
+            self._destination_settings[CONF_IDLE_VALUE] = self._get(
+                CONF_IDLE_VALUE,
+                self._get(CONF_IDLE_TEMPERATURE, DEFAULT_IDLE_TEMPERATURE),
+            )
+            return await self.async_step_control()
         state = self.hass.states.get(
             self._destination_settings[CONF_DESTINATION_ENTITY]
         )
